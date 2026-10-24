@@ -71,7 +71,8 @@ export function useLanDrop() {
       while (fileIndex < files.length) {
         const currentFile = files[fileIndex];
 
-        if (dcRef.current.bufferedAmount >= 1024 * 1024) {
+        // Let the browser buffer up to 16MB of 64KB chunks before pausing
+        if (dcRef.current.bufferedAmount >= 16 *1024 * 1024) {
           dcRef.current.onbufferedamountlow = () => {
             dcRef.current.onbufferedamountlow = null;
             pushNextChunk();
@@ -141,7 +142,10 @@ export function useLanDrop() {
     if (isSender) {
       const dc = pc.createDataChannel('fileTransfer');
       dcRef.current = dc;
-      dc.bufferedAmountLowThreshold = 256 * 1024; 
+      
+      // Tell the browser to fire the wake-up event when the buffer drains to 8MB
+      dc.bufferedAmountLowThreshold = 8 * 1024 * 1024;
+
       dc.onopen = () => sendFileChunks(pendingFileRef.current.files);
       
       dc.onclose = () => cleanupWebRTC(); 
