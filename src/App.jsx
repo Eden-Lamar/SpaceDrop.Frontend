@@ -33,7 +33,7 @@ function formatTime(seconds) {
 }
 
 function App() {
-  const { status, identity, devices, requestTransfer, incomingRequest, setIncomingRequest, respondToTransfer, transferProgress, setTransferProgress,sendClipboard, incomingClipboard, setIncomingClipboard, declinedTransfer, setDeclinedTransfer, sendControl } = useLanDrop();
+  const { status, identity, devices, requestTransfer, incomingRequest, setIncomingRequest, respondToTransfer, transferProgress, setTransferProgress,sendClipboard, incomingClipboard, setIncomingClipboard, declinedTransfer, setDeclinedTransfer, sendControl, cancelledTransfer, setCancelledTransfer } = useLanDrop();
   // State for the modal
   const [selectedDevice, setSelectedDevice] = useState(null);
   const [files, setFiles] = useState([]);
@@ -95,6 +95,29 @@ function App() {
             </Alert>
           </div>
         )}
+
+      {/* Floating Cancelled Alert */}
+      {cancelledTransfer && (
+        <div className="absolute top-10 left-1/2 -translate-x-1/2 w-full max-w-sm z-50 animate-in slide-in-from-top-5 fade-in duration-300 shadow-2xl">
+          <Alert variant="destructive" className="bg-red-950/90 border-red-900 text-red-100 relative pr-10">
+            <XCircle className="h-4 w-4 text-red-400" />
+            <AlertTitle>Transfer Stopped</AlertTitle>
+            <AlertDescription>
+              <span className="font-semibold text-blue-400">
+                {devices.find(d => d.id === cancelledTransfer)?.name || 'The other device'}
+              </span> stopped the transfer.
+            </AlertDescription>
+
+            {/* Manual dismiss button */}
+            <button 
+              onClick={() => setCancelledTransfer(null)}
+              className="absolute top-3 right-3 text-red-400 hover:text-red-100 transition-colors p-1"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </Alert>
+        </div>
+      )}
 
       {/* Radar Area */}
       <main className="flex-1 flex items-center justify-center relative">
@@ -193,7 +216,8 @@ function App() {
                 <div>
                   <h4 className="text-zinc-100 font-medium tracking-wide truncate max-w-[150px]">
                     {transferProgress.status === 'completed' ? 'Transfer Complete' : 
-                      transferProgress.status === 'paused' ? 'Paused' : 
+                      transferProgress.status === 'paused' ? 'Paused' :
+                      transferProgress.status === 'pausing' ? 'Stopping...' : 
                       transferProgress.currentFileName || 'Transferring...'}
                   </h4>
                   <p className="text-xs text-zinc-400 mt-0.5">
