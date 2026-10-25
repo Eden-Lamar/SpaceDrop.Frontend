@@ -31,8 +31,11 @@ export function useLanDrop() {
   const [incomingRequest, setIncomingRequest] = useState(null);
   const [incomingClipboard, setIncomingClipboard] = useState(null);
   const [declinedTransfer, setDeclinedTransfer] = useState(null);
+  // State for tracking when a peer cancels mid-transfer
+  const [cancelledTransfer, setCancelledTransfer] = useState(null);
   // Track the UI heartbeat interval
   const uiIntervalRef = useRef(null);
+  const pauseTimeoutRef = useRef(null); // Safely track the receiver's pause timer
 
 	const ws = useRef(null);
 
@@ -77,6 +80,10 @@ export function useLanDrop() {
     const totalSize = files.reduce((acc, f) => acc + f.size, 0);
     startTimeRef.current = Date.now();
 
+    // Track if the buffer is actually stuck
+    let lastSentTracker = -1;
+    let parkedCycles = 0;
+
     // Independent UI Heartbeat that watches the buffer drain
     uiIntervalRef.current = setInterval(() => {
       if (!dcRef.current) return;
@@ -88,9 +95,28 @@ export function useLanDrop() {
       
       // Prevent crash if fileIndex exceeds array bounds during final chunk
       const currentFileName = files[Math.min(fileIndex, files.length - 1)]?.name;
+
+      // Stall detection
+      let currentStatus = 'transferring';
+      if (isPausedRef.current) {
+        // Did the bytes move?
+        if (trueSent === lastSentTracker) parkedCycles++;
+        else parkedCycles = 0;
+        
+        lastSentTracker = trueSent;
+
+        // If bytes haven't changed for 500ms (2 ticks), or buffer is totally empty
+        if (parkedCycles >= 2 || dcRef.current.bufferedAmount === 0) {
+          currentStatus = 'paused';
+        } else {
+          currentStatus = 'pausing';
+        }
+      } else {
+        parkedCycles = 0;
+      }
       
       setTransferProgress({
-        status: isPausedRef.current ? 'paused' : 'transferring',
+        status: currentStatus,
         percentage: parseFloat(((trueSent / totalSize) * 100).toFixed(1)),
         transferred: trueSent,
         total: totalSize,
@@ -239,6 +265,34 @@ export function useLanDrop() {
             setTransferProgress(prev => ({ ...prev, status: 'completed', percentage: 100, totalTime }));
             cleanupWebRTC();
           }
+
+          // If paused but we just received data, we are "Stopping...". 
+          // If we are paused and 500ms pass without data, we are fully "Paused".
+          if (isPausedRef.current) {
+            if (pauseTimeoutRef.current) clearTimeout(pauseTimeoutRef.current);
+            pauseTimeoutRef.current = setTimeout(() => {
+              setTransferProgress(p => p ? { ...p, status: 'paused' } : null);
+            }, 500);
+          }
+
+          const currentStatus = isPausedRef.current ? 'pausing' : 'transferring';
+
+          if (now - lastUiUpdate > 250 || receivedBytesRef.current === meta.totalSize) {
+            const elapsed = (now - startTimeRef.current) / 1000;
+            const speed = elapsed > 0 ? Math.round(receivedBytesRef.current / elapsed) : 0;
+            const eta = speed > 0 ? Math.round((meta.totalSize - receivedBytesRef.current) / speed) : 0;
+            
+            setTransferProgress({
+              status: currentStatus, 
+              percentage: parseFloat(((receivedBytesRef.current / meta.totalSize) * 100).toFixed(1)),
+              transferred: receivedBytesRef.current,
+              total: meta.totalSize,
+              speed,
+              eta,
+              currentFileName: currentFile.name
+            });
+            lastUiUpdate = now;
+          }
         };
       };
     }
@@ -309,7 +363,13 @@ export function useLanDrop() {
         console.log(`Text delivered to ${parsed.receiverId}`);
       } else if (parsed.type === 'transfer:pause') {
         isPausedRef.current = true;
-        setTransferProgress(p => p ? { ...p, status: 'paused' } : null);
+        setTransferProgress(p => p ? { ...p, status: 'pausing' } : null);
+        
+        // 🟢 FIX: Use the React Ref and start the timer immediately
+        if (pauseTimeoutRef.current) clearTimeout(pauseTimeoutRef.current);
+        pauseTimeoutRef.current = setTimeout(() => {
+          setTransferProgress(p => p ? { ...p, status: 'paused' } : null);
+        }, 500);
       }// Listen for control signals from the other device
       else if (parsed.type === 'transfer:resume') {
         isPausedRef.current = false;
@@ -319,7 +379,8 @@ export function useLanDrop() {
       else if (parsed.type === 'transfer:cancel') {
         cleanupWebRTC();
         setTransferProgress(null);
-        alert("Transfer was stopped by the other device.");
+        // Set the state using the sender's ID instead of a generic browser alert
+        setCancelledTransfer(parsed.senderId || peerIdRef.current);
       }
     };	
 
@@ -339,7 +400,7 @@ export function useLanDrop() {
     
     if (action === 'pause') {
       isPausedRef.current = true;
-      setTransferProgress(p => p ? { ...p, status: 'paused' } : null);
+      setTransferProgress(p => p ? { ...p, status: 'pausing' } : null);
     } else if (action === 'resume') {
       isPausedRef.current = false;
       setTransferProgress(p => p ? { ...p, status: 'transferring' } : null);
@@ -390,6 +451,8 @@ export function useLanDrop() {
     sendClipboard,
     declinedTransfer,
     setDeclinedTransfer,
+    cancelledTransfer,
+    setCancelledTransfer,
     sendControl
   };
 }
