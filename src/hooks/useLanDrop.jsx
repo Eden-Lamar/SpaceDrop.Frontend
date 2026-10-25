@@ -18,7 +18,7 @@ function generateIdentity() {
   
   const id = 'device-' + Math.random().toString(36).substring(2, 10);
   // Remove spaces from the name for a cleaner seed URL
-  const avatarUrl = `https://api.dicebear.com/10.x/adventurer/svg?seed=${name.replace(/\s+/g, '')}`;
+  const avatarUrl = `https://api.dicebear.com/10.x/planets/svg?seed=${name.replace(/\s+/g, '')}`;
   
   return { name, id, avatarUrl };
 }
