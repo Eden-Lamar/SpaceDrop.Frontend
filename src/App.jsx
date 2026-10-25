@@ -156,7 +156,7 @@ function App() {
               >
                 <div className="w-16 h-16 rounded-full bg-zinc-800 border-2 border-zinc-700 flex items-center justify-center overflow-hidden group-hover:border-blue-500 transition-all shadow-lg group-hover:shadow-[0_0_15px_rgba(59,130,246,0.5)]">
                   <img 
-                    src={`https://api.dicebear.com/10.x/adventurer/svg?seed=${device.name.replace(' ', '')}`} 
+                    src={`https://api.dicebear.com/10.x/planets/svg?seed=${device.name.replace(' ', '')}`} 
                     alt={device.name} 
                     className="w-12 h-12 group-hover:scale-102 transition-transform" 
                   />
