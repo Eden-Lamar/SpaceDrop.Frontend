@@ -9,7 +9,7 @@ import {
   DialogDescription, 
   DialogFooter 
 } from "@/components/ui/dialog";
-import { Send, File, Activity, CheckCircle, X, MessageSquare, Copy, XCircle } from 'lucide-react';
+import { Send, File, Activity, CheckCircle, X, MessageSquare, Copy, XCircle, Pause, Play, Square } from 'lucide-react';
 import { useLanDrop } from '@/hooks/useLanDrop';
 import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -33,7 +33,7 @@ function formatTime(seconds) {
 }
 
 function App() {
-  const { status, identity, devices, requestTransfer, incomingRequest, setIncomingRequest, respondToTransfer, transferProgress, setTransferProgress,sendClipboard, incomingClipboard, setIncomingClipboard, declinedTransfer, setDeclinedTransfer } = useLanDrop();
+  const { status, identity, devices, requestTransfer, incomingRequest, setIncomingRequest, respondToTransfer, transferProgress, setTransferProgress,sendClipboard, incomingClipboard, setIncomingClipboard, declinedTransfer, setDeclinedTransfer, sendControl } = useLanDrop();
   // State for the modal
   const [selectedDevice, setSelectedDevice] = useState(null);
   const [files, setFiles] = useState([]);
@@ -157,20 +157,44 @@ function App() {
         {/* Floating Progress Panel */}
         {transferProgress && (
           <div className="absolute bottom-10 left-1/2 -translate-x-1/2 w-full max-w-md bg-[#121212] border border-zinc-800 rounded-2xl p-5 shadow-2xl z-50 animate-in slide-in-from-bottom-10 fade-in duration-300">
+            
+            {/* Floating Action Buttons */}
+            {transferProgress.status !== 'completed' ? (
+              <div className="absolute -top-4 -right-2 flex space-x-1 bg-zinc-900 border border-zinc-700 rounded-full p-1 shadow-lg">
+                {transferProgress.status === 'transferring' ? (
+                  <button onClick={() => sendControl('pause')} className="p-1.5 text-zinc-400 hover:text-yellow-400 rounded-full hover:bg-zinc-800 transition-colors">
+                    <Pause className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <button onClick={() => sendControl('resume')} className="p-1.5 text-zinc-400 hover:text-green-400 rounded-full hover:bg-zinc-800 transition-colors">
+                    <Play className="w-4 h-4 pl-0.5" />
+                  </button>
+                )}
+                <button onClick={() => sendControl('cancel')} className="p-1.5 text-zinc-400 hover:text-red-400 rounded-full hover:bg-zinc-800 transition-colors">
+                  <Square className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <button onClick={() => setTransferProgress(null)} className="absolute -top-3 -right-3 bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 text-zinc-300 rounded-full p-1.5 transition-colors shadow-lg">
+                <X className="w-4 h-4" />
+              </button>
+            )}
+
             <div className="flex justify-between items-center mb-4">
               <div className="flex items-center space-x-4">
-                <div className={`p-3 rounded-full ${transferProgress.status === 'completed' ? 'bg-green-500/20' : 'bg-blue-600/20'}`}>
-                  {transferProgress.status === 'completed' ? (
-                    <CheckCircle className="w-5 h-5 text-green-500" />
-                  ) : (
-                    <Activity className="w-5 h-5 text-blue-500 animate-pulse" />
-                  )}
+                <div className={`p-3 rounded-full ${
+                  transferProgress.status === 'completed' ? 'bg-green-500/20' : 
+                  transferProgress.status === 'paused' ? 'bg-yellow-500/20' : 'bg-blue-600/20'
+                }`}>
+                  {transferProgress.status === 'completed' ? <CheckCircle className="w-5 h-5 text-green-500" /> : 
+                    transferProgress.status === 'paused' ? <Pause className="w-5 h-5 text-yellow-500" /> : 
+                    <Activity className="w-5 h-5 text-blue-500 animate-pulse" />}
                 </div>
                 <div>
                   <h4 className="text-zinc-100 font-medium tracking-wide truncate max-w-[150px]">
-                    {transferProgress.status === 'completed' 
-                      ? 'Transfer Complete' 
-                      : transferProgress.currentFileName || 'Transferring...'}
+                    {transferProgress.status === 'completed' ? 'Transfer Complete' : 
+                      transferProgress.status === 'paused' ? 'Paused' : 
+                      transferProgress.currentFileName || 'Transferring...'}
                   </h4>
                   <p className="text-xs text-zinc-400 mt-0.5">
                     {formatBytes(transferProgress.transferred)} / {formatBytes(transferProgress.total)}
@@ -178,11 +202,16 @@ function App() {
                 </div>
               </div>
               <div className="text-right flex flex-col items-end">
-                <span className={`${transferProgress.status === 'completed' ? 'text-green-500' : 'text-blue-500'} font-bold text-lg`}>
+                <span className={`${
+                  transferProgress.status === 'completed' ? 'text-green-500' : 
+                  transferProgress.status === 'paused' ? 'text-yellow-500' : 'text-blue-500'
+                } font-bold text-lg`}>
                   {transferProgress.percentage}%
                 </span>
                 {transferProgress.status === 'completed' ? (
                   <p className="text-xs text-zinc-500">Took {formatTime(transferProgress.totalTime)}</p>
+                ) : transferProgress.status === 'paused' ? (
+                  <p className="text-xs text-zinc-500">Waiting...</p>
                 ) : (
                   <p className="text-xs text-zinc-500">
                     {formatBytes(transferProgress.speed)}/s • {formatTime(transferProgress.eta)} left
@@ -192,17 +221,11 @@ function App() {
             </div>
             <Progress 
               value={transferProgress.percentage} 
-              className={`h-2 bg-zinc-800 ${transferProgress.status === 'completed' ? '[&>div]:bg-green-500' : '[&>div]:bg-blue-600'}`} 
+              className={`h-2 bg-zinc-800 ${
+                transferProgress.status === 'completed' ? '[&>div]:bg-green-500' : 
+                transferProgress.status === 'paused' ? '[&>div]:bg-yellow-500' : '[&>div]:bg-blue-600'
+              }`} 
             />
-            
-            {transferProgress.status === 'completed' && (
-              <button 
-                onClick={() => setTransferProgress(null)}
-                className="absolute -top-3 -right-3 bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 text-zinc-300 rounded-full p-1.5 transition-colors shadow-lg"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
           </div>
         )}
         
