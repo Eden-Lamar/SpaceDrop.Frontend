@@ -31,6 +31,8 @@ export function useLanDrop() {
   const [incomingRequest, setIncomingRequest] = useState(null);
   const [incomingClipboard, setIncomingClipboard] = useState(null);
   const [declinedTransfer, setDeclinedTransfer] = useState(null);
+  // Track the UI heartbeat interval
+  const uiIntervalRef = useRef(null);
 
 	const ws = useRef(null);
 
@@ -45,10 +47,18 @@ export function useLanDrop() {
   // Track the internal boundaries of the current file
   const currentFileBytesRef = useRef(0); 
   const currentFileIndexRef = useRef(0);
+  // Refs for controlling the stream
+  const isPausedRef = useRef(false);
+  const pushNextChunkRef = useRef(null);
+  const peerIdRef = useRef(null);
+  const roleRef = useRef(null);
 
   const cleanupWebRTC = useCallback(() => {
     if (dcRef.current) dcRef.current.close();
     if (pcRef.current) pcRef.current.close();
+    // Kill the UI heartbeat
+    if (uiIntervalRef.current) clearInterval(uiIntervalRef.current);
+
     pcRef.current = null;
     dcRef.current = null;
     receiveBufferRef.current = [];
@@ -63,19 +73,52 @@ export function useLanDrop() {
     let fileIndex = 0;
     let fileOffset = 0;
     let globalOffset = 0;
-    let lastUiUpdate = 0;
+    // let lastUiUpdate = 0;
     const totalSize = files.reduce((acc, f) => acc + f.size, 0);
     startTimeRef.current = Date.now();
 
+    // Independent UI Heartbeat that watches the buffer drain
+    uiIntervalRef.current = setInterval(() => {
+      if (!dcRef.current) return;
+      
+      const trueSent = Math.max(0, globalOffset - dcRef.current.bufferedAmount);
+      const elapsed = (Date.now() - startTimeRef.current) / 1000;
+      const speed = elapsed > 0 ? Math.round(trueSent / elapsed) : 0;
+      const eta = speed > 0 ? Math.round((totalSize - trueSent) / speed) : 0;
+      
+      // Prevent crash if fileIndex exceeds array bounds during final chunk
+      const currentFileName = files[Math.min(fileIndex, files.length - 1)]?.name;
+      
+      setTransferProgress({
+        status: isPausedRef.current ? 'paused' : 'transferring',
+        percentage: parseFloat(((trueSent / totalSize) * 100).toFixed(1)),
+        transferred: trueSent,
+        total: totalSize,
+        speed,
+        eta,
+        currentFileName
+      });
+
+      // Complete the transfer when the buffer is totally empty
+      if (trueSent >= totalSize) {
+        clearInterval(uiIntervalRef.current);
+        const totalTime = Math.round((Date.now() - startTimeRef.current) / 1000);
+        setTransferProgress(prev => ({ ...prev, status: 'completed', percentage: 100, totalTime }));
+      }
+    }, 250);
+
     const pushNextChunk = async () => {
+      if (isPausedRef.current) return; 
+      
       while (fileIndex < files.length) {
+        if (isPausedRef.current) return; 
+        
         const currentFile = files[fileIndex];
 
-        // Let the browser buffer up to 16MB of 64KB chunks before pausing
-        if (dcRef.current.bufferedAmount >= 16 *1024 * 1024) {
+        if (dcRef.current.bufferedAmount >= 16 * 1024 * 1024) {
           dcRef.current.onbufferedamountlow = () => {
             dcRef.current.onbufferedamountlow = null;
-            pushNextChunk();
+            if (!isPausedRef.current) pushNextChunk();
           };
           return;
         }
@@ -87,24 +130,6 @@ export function useLanDrop() {
           fileOffset += chunk.byteLength;
           globalOffset += chunk.byteLength;
           
-          const now = Date.now();
-          if (now - lastUiUpdate > 250 || globalOffset === totalSize) {
-            const elapsed = (now - startTimeRef.current) / 1000;
-            const speed = elapsed > 0 ? Math.round(globalOffset / elapsed) : 0;
-            const eta = speed > 0 ? Math.round((totalSize - globalOffset) / speed) : 0;
-            
-            setTransferProgress({
-              status: 'transferring',
-              percentage: parseFloat(((globalOffset / totalSize) * 100).toFixed(1)),
-              transferred: globalOffset,
-              total: totalSize,
-              speed,
-              eta,
-              currentFileName: currentFile.name 
-            });
-            lastUiUpdate = now;
-          }
-
           if (fileOffset >= currentFile.size) {
             fileIndex++; 
             fileOffset = 0;
@@ -113,23 +138,26 @@ export function useLanDrop() {
           if (err.name === 'OperationError') {
             dcRef.current.onbufferedamountlow = () => {
               dcRef.current.onbufferedamountlow = null;
-              pushNextChunk();
+              if (!isPausedRef.current) pushNextChunk();
             };
             return;
           }
           return;
         }
       }
-      
-      const totalTime = Math.round((Date.now() - startTimeRef.current) / 1000);
-      setTransferProgress(prev => ({ ...prev, status: 'completed', percentage: 100, totalTime }));
     };
     
+    pushNextChunkRef.current = pushNextChunk; // Cache it
     pushNextChunk();
   }, []);
 
   const initWebRTC = useCallback(async (targetId, isSender) => {
     cleanupWebRTC();
+
+    peerIdRef.current = targetId; // Track who we are talking to
+    roleRef.current = isSender ? 'sender' : 'receiver'; // Track our role
+    isPausedRef.current = false; // Reset pause state
+
     const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
     pcRef.current = pc;
 
@@ -142,7 +170,7 @@ export function useLanDrop() {
     if (isSender) {
       const dc = pc.createDataChannel('fileTransfer');
       dcRef.current = dc;
-      
+
       // Tell the browser to fire the wake-up event when the buffer drains to 8MB
       dc.bufferedAmountLowThreshold = 8 * 1024 * 1024;
 
@@ -166,7 +194,7 @@ export function useLanDrop() {
           receivedBytesRef.current += e.data.byteLength;
           currentFileBytesRef.current += e.data.byteLength; 
           
-          // 🟢 Restored the missing meta variable and added safety checks
+          // Restored the missing meta variable and added safety checks
           const meta = incomingMetaRef.current;
           if (!meta || !meta.files) return;
           
@@ -181,7 +209,7 @@ export function useLanDrop() {
             const eta = speed > 0 ? Math.round((meta.totalSize - receivedBytesRef.current) / speed) : 0;
             
             setTransferProgress({
-              status: 'transferring',
+              status: isPausedRef.current ? 'paused' : 'transferring',
               percentage: parseFloat(((receivedBytesRef.current / meta.totalSize) * 100).toFixed(1)),
               transferred: receivedBytesRef.current,
               total: meta.totalSize,
@@ -278,18 +306,49 @@ export function useLanDrop() {
         setIncomingClipboard(parsed);
       }
       else if (parsed.type === 'clipboard:sent') {
-        console.log(`✅ Text delivered to ${parsed.receiverId}`);
+        console.log(`Text delivered to ${parsed.receiverId}`);
+      } else if (parsed.type === 'transfer:pause') {
+        isPausedRef.current = true;
+        setTransferProgress(p => p ? { ...p, status: 'paused' } : null);
+      }// Listen for control signals from the other device
+      else if (parsed.type === 'transfer:resume') {
+        isPausedRef.current = false;
+        setTransferProgress(p => p ? { ...p, status: 'transferring' } : null);
+        if (roleRef.current === 'sender' && pushNextChunkRef.current) pushNextChunkRef.current();
+      }
+      else if (parsed.type === 'transfer:cancel') {
+        cleanupWebRTC();
+        setTransferProgress(null);
+        alert("Transfer was stopped by the other device.");
       }
     };	
 
 		return () => ws.current.close();
-	}, [identity, initWebRTC]);
+	}, [identity, initWebRTC, cleanupWebRTC]);
 
     // Emit the clipboard payload to the backend
   const sendClipboard = useCallback((receiverId, content) => {
     if (!ws.current || ws.current.readyState !== WebSocket.OPEN) return;
     ws.current.send(JSON.stringify({ type: 'clipboard:send', receiverId, content }));
   }, []);
+
+  // Send control signals and optimistically update our own UI
+  const sendControl = useCallback((action) => {
+    if (!ws.current || ws.current.readyState !== WebSocket.OPEN || !peerIdRef.current) return;
+    ws.current.send(JSON.stringify({ type: `transfer:${action}`, targetId: peerIdRef.current }));
+    
+    if (action === 'pause') {
+      isPausedRef.current = true;
+      setTransferProgress(p => p ? { ...p, status: 'paused' } : null);
+    } else if (action === 'resume') {
+      isPausedRef.current = false;
+      setTransferProgress(p => p ? { ...p, status: 'transferring' } : null);
+      if (roleRef.current === 'sender' && pushNextChunkRef.current) pushNextChunkRef.current();
+    } else if (action === 'cancel') {
+      cleanupWebRTC();
+      setTransferProgress(null);
+    }
+  }, [cleanupWebRTC]);
 
 	// Function to send a transfer request to another device
   const requestTransfer = useCallback((receiverId, files) => {
@@ -330,6 +389,7 @@ export function useLanDrop() {
     setIncomingClipboard,
     sendClipboard,
     declinedTransfer,
-    setDeclinedTransfer
+    setDeclinedTransfer,
+    sendControl
   };
 }
