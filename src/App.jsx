@@ -207,10 +207,12 @@ function App() {
               <div className="flex items-center space-x-4">
                 <div className={`p-3 rounded-full ${
                   transferProgress.status === 'completed' ? 'bg-green-500/20' : 
-                  transferProgress.status === 'paused' ? 'bg-yellow-500/20' : 'bg-blue-600/20'
+                  transferProgress.status === 'paused' ? 'bg-yellow-500/20' : 
+                  transferProgress.status === 'saving' ? 'bg-purple-500/20' : 'bg-blue-600/20'
                 }`}>
                   {transferProgress.status === 'completed' ? <CheckCircle className="w-5 h-5 text-green-500" /> : 
                     transferProgress.status === 'paused' ? <Pause className="w-5 h-5 text-yellow-500" /> : 
+                    transferProgress.status === 'saving' ? <Activity className="w-5 h-5 text-purple-500 animate-pulse" /> :
                     <Activity className="w-5 h-5 text-blue-500 animate-pulse" />}
                 </div>
                 <div>
@@ -218,6 +220,7 @@ function App() {
                     {transferProgress.status === 'completed' ? 'Transfer Complete' : 
                       transferProgress.status === 'paused' ? 'Paused' :
                       transferProgress.status === 'pausing' ? 'Stopping...' : 
+                      transferProgress.status === 'saving' ? 'Saving file...' :
                       transferProgress.currentFileName || 'Transferring...'}
                   </h4>
                   <p className="text-xs text-zinc-400 mt-0.5">
@@ -247,7 +250,9 @@ function App() {
               value={transferProgress.percentage} 
               className={`h-2 bg-zinc-800 ${
                 transferProgress.status === 'completed' ? '[&>div]:bg-green-500' : 
-                transferProgress.status === 'paused' ? '[&>div]:bg-yellow-500' : '[&>div]:bg-blue-600'
+                transferProgress.status === 'paused' ? '[&>div]:bg-yellow-500' :
+                transferProgress.status === 'saving' ? '[&>div]:bg-purple-500' : 
+                '[&>div]:bg-blue-600'
               }`} 
             />
           </div>
