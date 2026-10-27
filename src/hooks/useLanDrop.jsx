@@ -36,6 +36,8 @@ export function useLanDrop() {
   // Track the UI heartbeat interval
   const uiIntervalRef = useRef(null);
   const pauseTimeoutRef = useRef(null); // Safely track the receiver's pause timer
+  // Track real-time speed for dynamic buffer tuning
+  const currentSpeedRef = useRef(0);
 
 	const ws = useRef(null);
 
@@ -56,11 +58,36 @@ export function useLanDrop() {
   const peerIdRef = useRef(null);
   const roleRef = useRef(null);
 
+  // File System Access API Refs
+  const dirHandleRef = useRef(null);
+  const fileHandleRef = useRef(null);
+  const writableStreamRef = useRef(null);
+  const writeQueueRef = useRef(Promise.resolve());
+  // Track how much data is sitting in RAM waiting for the hard drive
+  const diskQueueBytesRef = useRef(0);
+  const autoPausedRef = useRef(false);
+
   const cleanupWebRTC = useCallback(() => {
     if (dcRef.current) dcRef.current.close();
     if (pcRef.current) pcRef.current.close();
     // Kill the UI heartbeat
     if (uiIntervalRef.current) clearInterval(uiIntervalRef.current);
+
+    // Only forcibly interrupt the file stream if the transfer was actually incomplete
+    if (writableStreamRef.current) {
+      const meta = incomingMetaRef.current;
+      const isFinished = meta && receivedBytesRef.current === meta.totalSize;
+      
+      if (!isFinished) {
+        writableStreamRef.current.close().catch(console.error);
+      }
+      writableStreamRef.current = null;
+    }
+
+    writeQueueRef.current = Promise.resolve();
+    fileHandleRef.current = null;
+    diskQueueBytesRef.current = 0; 
+    autoPausedRef.current = false;
 
     pcRef.current = null;
     dcRef.current = null;
@@ -92,6 +119,9 @@ export function useLanDrop() {
       const elapsed = (Date.now() - startTimeRef.current) / 1000;
       const speed = elapsed > 0 ? Math.round(trueSent / elapsed) : 0;
       const eta = speed > 0 ? Math.round((totalSize - trueSent) / speed) : 0;
+
+        currentSpeedRef.current = speed; // Feed live speed to the dynamic buffer
+
       
       // Prevent crash if fileIndex exceeds array bounds during final chunk
       const currentFileName = files[Math.min(fileIndex, files.length - 1)]?.name;
@@ -141,7 +171,17 @@ export function useLanDrop() {
         
         const currentFile = files[fileIndex];
 
-        if (dcRef.current.bufferedAmount >= 16 * 1024 * 1024) {
+        // Dynamic Buffer Algorithm
+        // Target exactly 0.5 seconds of data in the pipe. Min: 1MB, Max: 16MB.
+        const dynamicHighWater = Math.min(
+          16 * 1024 * 1024, 
+          Math.max(1 * 1024 * 1024, currentSpeedRef.current * 0.5)
+        );
+
+        if (dcRef.current.bufferedAmount >= dynamicHighWater) {
+          // Dynamically set the wake-up threshold to half the high-water mark
+          dcRef.current.bufferedAmountLowThreshold = Math.max(512 * 1024, dynamicHighWater / 2);
+          
           dcRef.current.onbufferedamountlow = () => {
             dcRef.current.onbufferedamountlow = null;
             if (!isPausedRef.current) pushNextChunk();
@@ -197,9 +237,6 @@ export function useLanDrop() {
       const dc = pc.createDataChannel('fileTransfer');
       dcRef.current = dc;
 
-      // Tell the browser to fire the wake-up event when the buffer drains to 8MB
-      dc.bufferedAmountLowThreshold = 8 * 1024 * 1024;
-
       dc.onopen = () => sendFileChunks(pendingFileRef.current.files);
       
       dc.onclose = () => cleanupWebRTC(); 
@@ -216,83 +253,114 @@ export function useLanDrop() {
         let lastUiUpdate = 0;
         
         dc.onmessage = (e) => {
-          receiveBufferRef.current.push(e.data);
-          receivedBytesRef.current += e.data.byteLength;
-          currentFileBytesRef.current += e.data.byteLength; 
-          
-          // Restored the missing meta variable and added safety checks
-          const meta = incomingMetaRef.current;
-          if (!meta || !meta.files) return;
-          
-          const currentFile = meta.files[currentFileIndexRef.current];
-          if (!currentFile) return;
+          const chunk = e.data; // Capture strictly synchronously
 
-          const now = Date.now();
+          // 1. SYNCHRONOUS: Track RAM usage as chunks arrive instantly
+          diskQueueBytesRef.current += chunk.byteLength;
           
-          if (now - lastUiUpdate > 250 || receivedBytesRef.current === meta.totalSize) {
-            const elapsed = (now - startTimeRef.current) / 1000;
-            const speed = elapsed > 0 ? Math.round(receivedBytesRef.current / elapsed) : 0;
-            const eta = speed > 0 ? Math.round((meta.totalSize - receivedBytesRef.current) / speed) : 0;
-            
-            setTransferProgress({
-              status: isPausedRef.current ? 'paused' : 'transferring',
-              percentage: parseFloat(((receivedBytesRef.current / meta.totalSize) * 100).toFixed(1)),
-              transferred: receivedBytesRef.current,
-              total: meta.totalSize,
-              speed,
-              eta,
-              currentFileName: currentFile.name
-            });
-            lastUiUpdate = now;
+          // If RAM has more than 16MB waiting, auto-pause the Sender!
+          if (diskQueueBytesRef.current > 16 * 1024 * 1024 && !autoPausedRef.current) {
+            autoPausedRef.current = true;
+            ws.current.send(JSON.stringify({ type: 'transfer:pause', targetId: peerIdRef.current }));
+            console.warn("Disk is too slow! Auto-pausing sender...");
           }
-
-          if (currentFileBytesRef.current === currentFile.size) {
-            const blob = new Blob(receiveBufferRef.current);
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = currentFile.name;
-            a.click();
-            URL.revokeObjectURL(url);
+          
+          // Push the write task into our Promise Queue to enforce sequential disk writes
+          writeQueueRef.current = writeQueueRef.current.then(async () => {
+            const meta = incomingMetaRef.current;
+            if (!meta || !meta.files) return;
             
-            receiveBufferRef.current = [];
-            currentFileBytesRef.current = 0;
-            currentFileIndexRef.current++; 
-          }
+            const currentFile = meta.files[currentFileIndexRef.current];
+            if (!currentFile) return;
 
-          if (receivedBytesRef.current === meta.totalSize) {
-            const totalTime = Math.round((Date.now() - startTimeRef.current) / 1000);
-            setTransferProgress(prev => ({ ...prev, status: 'completed', percentage: 100, totalTime }));
+            // 1. Initialize the file stream if this is the very first byte
+            if (currentFileBytesRef.current === 0) {
+              if (dirHandleRef.current) {
+                fileHandleRef.current = await dirHandleRef.current.getFileHandle(currentFile.name, { create: true });
+                writableStreamRef.current = await fileHandleRef.current.createWritable();
+              }
+            }
+
+            // 2. Stream to disk (or fallback to RAM if on an older browser)
+            if (writableStreamRef.current) {
+              await writableStreamRef.current.write(chunk);
+            } else {
+              receiveBufferRef.current.push(chunk);
+            }
+
+            receivedBytesRef.current += chunk.byteLength;
+            currentFileBytesRef.current += chunk.byteLength; 
+
+            // 2. ASYNCHRONOUS: Free up the RAM tracker after the SSD writes it
+            diskQueueBytesRef.current -= chunk.byteLength;
+            
+            // If RAM drops below 4MB, auto-resume the Sender!
+            if (autoPausedRef.current && diskQueueBytesRef.current < 4 * 1024 * 1024) {
+              autoPausedRef.current = false;
+              ws.current.send(JSON.stringify({ type: 'transfer:resume', targetId: peerIdRef.current }));
+              console.log("Disk caught up. Auto-resuming sender...");
+            }
+            
+            const now = Date.now();
+            
+            if (isPausedRef.current) {
+              if (pauseTimeoutRef.current) clearTimeout(pauseTimeoutRef.current);
+              pauseTimeoutRef.current = setTimeout(() => {
+                setTransferProgress(p => p ? { ...p, status: 'paused' } : null);
+              }, 500);
+            }
+
+            const currentStatus = isPausedRef.current ? 'pausing' : 'transferring';
+
+            // 3. UI Throttle Check
+            if (now - lastUiUpdate > 250 || receivedBytesRef.current === meta.totalSize) {
+              const elapsed = (now - startTimeRef.current) / 1000;
+              const speed = elapsed > 0 ? Math.round(receivedBytesRef.current / elapsed) : 0;
+              const eta = speed > 0 ? Math.round((meta.totalSize - receivedBytesRef.current) / speed) : 0;
+              
+              setTransferProgress({
+                status: currentStatus, 
+                percentage: parseFloat(((receivedBytesRef.current / meta.totalSize) * 100).toFixed(1)),
+                transferred: receivedBytesRef.current,
+                total: meta.totalSize,
+                speed,
+                eta,
+                currentFileName: currentFile.name
+              });
+              lastUiUpdate = now;
+            }
+
+            // 4. Close the file when fully received
+            if (currentFileBytesRef.current === currentFile.size) {
+              if (writableStreamRef.current) {
+                // Tell the UI we are waiting for the OS to finalize/scan the file
+                setTransferProgress(p => p ? { ...p, status: 'saving' } : null);
+                await writableStreamRef.current.close();
+                writableStreamRef.current = null;
+              } else {
+                const blob = new Blob(receiveBufferRef.current);
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = currentFile.name;
+                a.click();
+                URL.revokeObjectURL(url);
+                receiveBufferRef.current = [];
+              }
+              currentFileBytesRef.current = 0;
+              currentFileIndexRef.current++; 
+            }
+
+            // 5. Total Transfer Complete
+            if (receivedBytesRef.current === meta.totalSize) {
+              const totalTime = Math.round((Date.now() - startTimeRef.current) / 1000);
+              setTransferProgress(prev => ({ ...prev, status: 'completed', percentage: 100, totalTime }));
+              cleanupWebRTC();
+            }
+          }).catch(err => {
+            console.error("Critical Stream Error:", err);
             cleanupWebRTC();
-          }
-
-          // If paused but we just received data, we are "Stopping...". 
-          // If we are paused and 500ms pass without data, we are fully "Paused".
-          if (isPausedRef.current) {
-            if (pauseTimeoutRef.current) clearTimeout(pauseTimeoutRef.current);
-            pauseTimeoutRef.current = setTimeout(() => {
-              setTransferProgress(p => p ? { ...p, status: 'paused' } : null);
-            }, 500);
-          }
-
-          const currentStatus = isPausedRef.current ? 'pausing' : 'transferring';
-
-          if (now - lastUiUpdate > 250 || receivedBytesRef.current === meta.totalSize) {
-            const elapsed = (now - startTimeRef.current) / 1000;
-            const speed = elapsed > 0 ? Math.round(receivedBytesRef.current / elapsed) : 0;
-            const eta = speed > 0 ? Math.round((meta.totalSize - receivedBytesRef.current) / speed) : 0;
-            
-            setTransferProgress({
-              status: currentStatus, 
-              percentage: parseFloat(((receivedBytesRef.current / meta.totalSize) * 100).toFixed(1)),
-              transferred: receivedBytesRef.current,
-              total: meta.totalSize,
-              speed,
-              eta,
-              currentFileName: currentFile.name
-            });
-            lastUiUpdate = now;
-          }
+          });
         };
       };
     }
@@ -427,14 +495,32 @@ export function useLanDrop() {
   }, []);
 
   // Receiver responds to the incoming request
-  const respondToTransfer = useCallback((transferId, accepted) => {
+  const respondToTransfer = useCallback(async (transferId, accepted) => {
     if (!ws.current || ws.current.readyState !== WebSocket.OPEN) return;
+    
+    if (accepted) {
+      try {
+        // Ask the user to select a save destination
+        if (window.showDirectoryPicker) {
+          const dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+          dirHandleRef.current = dirHandle;
+        } else {
+          console.warn("File System API not supported. Falling back to RAM.");
+        }
+      } catch (err) {
+        console.error("User cancelled folder selection:", err);
+        ws.current.send(JSON.stringify({ type: 'transfer:reject', transferId }));
+        setIncomingRequest(null);
+        return; // Abort if they close the prompt
+      }
+    }
     
     ws.current.send(JSON.stringify({
       type: accepted ? 'transfer:accept' : 'transfer:reject',
       transferId
     }));
   }, []);
+
 
 	return { 
     status, 
