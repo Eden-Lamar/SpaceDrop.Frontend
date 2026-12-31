@@ -155,6 +155,244 @@ button{
 .radar-ring:nth-child(2) { animation-delay: 1s; }
 .radar-ring:nth-child(3) { animation-delay: 2s; }
 
+
+/* === Deep Space Background === */
+.space-bg {
+  background:
+    radial-gradient(ellipse at 50% 50%, rgba(251, 146, 60, 0.14) 0%, rgba(124, 58, 237, 0.08) 28%, rgba(15, 23, 42, 0.65) 55%, #03030a 100%);
+}
+
+@keyframes twinkle {
+  0%, 100% { opacity: 0.25; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.3); }
+}
+
+.space-star {
+  position: absolute;
+  border-radius: 9999px;
+  background: #ffffff;
+  animation: twinkle var(--twinkle-duration, 3s) ease-in-out infinite;
+  animation-delay: var(--twinkle-delay, 0s);
+}
+
+/* === Shooting Meteors === */
+@keyframes meteor-fall {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(-35deg);
+    opacity: 0;
+  }
+  8% { opacity: 1; }
+  75% { opacity: 1; }
+  100% {
+    transform: translate3d(-520px, 360px, 0) rotate(-35deg);
+    opacity: 0;
+  }
+}
+
+.space-meteor {
+  position: absolute;
+  width: 110px;
+  height: 2px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.95), rgba(147, 197, 253, 0.5), transparent);
+  border-radius: 9999px;
+  filter: drop-shadow(0 0 6px rgba(147, 197, 253, 0.9));
+  animation: meteor-fall var(--meteor-duration, 5s) linear infinite;
+  animation-delay: var(--meteor-delay, 0s);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* === Drifting Asteroids === */
+@keyframes asteroid-drift {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  50% { transform: translate3d(18px, -14px, 0) rotate(180deg); }
+  100% { transform: translate3d(0, 0, 0) rotate(360deg); }
+}
+
+.space-asteroid {
+  position: absolute;
+  border-radius: 42% 58% 65% 35% / 48% 36% 64% 52%;
+  background: radial-gradient(circle at 30% 30%, #71717a 0%, #3f3f46 55%, #18181b 100%);
+  box-shadow: inset -3px -3px 6px rgba(0, 0, 0, 0.7), 0 0 8px rgba(161, 161, 170, 0.15);
+  animation: asteroid-drift var(--asteroid-duration, 18s) ease-in-out infinite;
+  animation-delay: var(--asteroid-delay, 0s);
+  pointer-events: none;
+}
+
+/* === Black Holes === */
+@keyframes blackhole-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* === Cinematic Black Hole === */
+@keyframes blackhole-glow {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.06);
+    opacity: 1;
+  }
+}
+
+.blackhole-halo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 115%;
+  height: 115%;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(251, 146, 60, 0.35) 0%,
+    rgba(139, 92, 246, 0.14) 42%,
+    transparent 72%
+  );
+  filter: blur(12px);
+  animation: blackhole-glow 6s ease-in-out infinite;
+}
+
+.blackhole-disk {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 185%;
+  height: 44%;
+  border-radius: 9999px;
+  transform: translate(-50%, -50%) rotate(-18deg);
+  background: radial-gradient(
+    ellipse at center,
+    transparent 28%,
+    rgba(254, 215, 170, 0.85) 38%,
+    rgba(249, 115, 22, 0.72) 52%,
+    rgba(124, 58, 237, 0.25) 68%,
+    transparent 82%
+  );
+  filter: blur(2.5px);
+  box-shadow: 0 0 22px rgba(249, 115, 22, 0.45);
+}
+
+.blackhole-core {
+  position: relative;
+  width: 62%;
+  height: 62%;
+  border-radius: 9999px;
+  background: #000000;
+  box-shadow:
+    0 0 0 1.5px rgba(254, 215, 170, 0.85),
+    0 0 10px 2px rgba(251, 146, 60, 0.65),
+    inset 0 0 12px rgba(0, 0, 0, 1);
+}
+
+/* === Central Sun (Your Star) === */
+@keyframes sun-pulse {
+  0%, 100% {
+    box-shadow:
+      0 0 30px rgba(251, 191, 36, 0.75),
+      0 0 65px rgba(249, 115, 22, 0.5),
+      0 0 110px rgba(234, 88, 12, 0.28),
+      inset -10px -10px 24px rgba(154, 52, 18, 0.65);
+  }
+  50% {
+    box-shadow:
+      0 0 42px rgba(253, 224, 71, 0.85),
+      0 0 85px rgba(249, 115, 22, 0.6),
+      0 0 135px rgba(234, 88, 12, 0.35),
+      inset -12px -12px 28px rgba(154, 52, 18, 0.55);
+  }
+}
+
+@keyframes sun-corona-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.sun-corona {
+  position: absolute;
+  inset: -14px;
+  border-radius: 9999px;
+  background: conic-gradient(
+    from 0deg,
+    rgba(251, 191, 36, 0.38),
+    transparent 15%,
+    rgba(249, 115, 22, 0.32) 30%,
+    transparent 45%,
+    rgba(253, 224, 71, 0.35) 60%,
+    transparent 75%,
+    rgba(249, 115, 22, 0.3) 90%,
+    rgba(251, 191, 36, 0.38)
+  );
+  filter: blur(8px);
+  animation: sun-corona-spin 22s linear infinite;
+  pointer-events: none;
+}
+
+.sun-core {
+  background:
+    radial-gradient(circle at 30% 28%, #fef9c3 0%, #fde047 18%, #fbbf24 38%, #f97316 68%, #c2410c 100%);
+  animation: sun-pulse 4s ease-in-out infinite;
+}
+
+.sun-surface {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background:
+    radial-gradient(circle at 70% 65%, rgba(194, 65, 12, 0.45) 0%, transparent 45%),
+    radial-gradient(circle at 25% 70%, rgba(254, 240, 138, 0.5) 0%, transparent 35%),
+    radial-gradient(circle at 60% 25%, rgba(234, 88, 12, 0.35) 0%, transparent 40%);
+  mix-blend-mode: overlay;
+  animation: sun-corona-spin 35s linear infinite reverse;
+}
+
+/* === Orbital Tracks === */
+.orbit-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  border: 1.5px solid rgba(148, 163, 184, 0.42);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.08), inset 0 0 10px rgba(56, 189, 248, 0.05);
+  pointer-events: none;
+}
+
+/* Keep the orbit crisp and clickable by pausing rotation on hover */
+@keyframes planet-orbit {
+  from { transform: translate(-50%, -50%) rotate(var(--start-angle, 0deg)); }
+  to { transform: translate(-50%, -50%) rotate(calc(var(--start-angle, 0deg) + 360deg)); }
+}
+
+@keyframes planet-counter-orbit {
+  from { transform: rotate(calc(var(--start-angle, 0deg) * -1)); }
+  to { transform: rotate(calc((var(--start-angle, 0deg) + 360deg) * -1)); }
+}
+
+.planet-track {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 9999px;
+  pointer-events: none;
+  animation: planet-orbit var(--orbit-duration, 40s) linear infinite;
+}
+
+.planet-track:hover,
+.planet-track:focus-within {
+  animation-play-state: paused;
+}
+
+.planet-counter {
+  animation: planet-counter-orbit var(--orbit-duration, 40s) linear infinite;
+}
+
+.planet-track:hover .planet-counter,
+.planet-track:focus-within .planet-counter {
+  animation-play-state: paused;
+}
+
 @keyframes pulse-ring {
   0% {
     transform: scale(0.3);
