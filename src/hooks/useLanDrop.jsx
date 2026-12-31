@@ -5,7 +5,7 @@ import { uniqueNamesGenerator, animals } from 'unique-names-generator';
 // Custom space/astrology dictionary
 const spaceWords = [
   'Cosmic', 'Lunar', 'Solar', 'Astral', 'Stellar', 'Celestial', 
-  'Nebula', 'Nova', 'Pulsar', 'Quasar', 'Eclipse', 'Comet', 
+  'Nebula', 'Nova', 'Pulsar', 'Quasar', 'Vega', 'Comet', 
   'Eclipse', 'Aurora', 'Zodiac', 'Orion', 'Apollo', 'Meteor'
 ];
 
@@ -73,15 +73,21 @@ export function useLanDrop() {
     // Kill the UI heartbeat
     if (uiIntervalRef.current) clearInterval(uiIntervalRef.current);
 
-    // Only forcibly interrupt the file stream if the transfer was actually incomplete
+    // Safely close/abort active file streams on cancel or error
     if (writableStreamRef.current) {
+      const stream = writableStreamRef.current;
+      writableStreamRef.current = null;
+
       const meta = incomingMetaRef.current;
       const isFinished = meta && receivedBytesRef.current === meta.totalSize;
-      
+
       if (!isFinished) {
-        writableStreamRef.current.close().catch(console.error);
+        try {
+          stream.abort().catch(() => {});
+        } catch {
+          // Stream was already errored or closed
+        }
       }
-      writableStreamRef.current = null;
     }
 
     writeQueueRef.current = Promise.resolve();
@@ -333,8 +339,10 @@ export function useLanDrop() {
             // 4. Close the file when fully received
             if (currentFileBytesRef.current === currentFile.size) {
               if (writableStreamRef.current) {
-                // Tell the UI we are waiting for the OS to finalize/scan the file
-                setTransferProgress(p => p ? { ...p, status: 'saving' } : null);
+                // Only show "Finalizing file..." after the VERY LAST byte of the whole transfer
+                if (receivedBytesRef.current === meta.totalSize) {
+                  setTransferProgress(p => p ? { ...p, status: 'saving' } : null);
+                }
                 await writableStreamRef.current.close();
                 writableStreamRef.current = null;
               } else {
@@ -359,7 +367,18 @@ export function useLanDrop() {
             }
           }).catch(err => {
             console.error("Critical Stream Error:", err);
+
+            // Tell the sender to stop transmitting
+            if (ws.current?.readyState === WebSocket.OPEN && peerIdRef.current) {
+              ws.current.send(JSON.stringify({
+                type: 'transfer:cancel',
+                targetId: peerIdRef.current
+              }));
+            }
+
             cleanupWebRTC();
+            setTransferProgress(null);
+            setCancelledTransfer(peerIdRef.current);
           });
         };
       };
@@ -368,7 +387,8 @@ export function useLanDrop() {
 
 	useEffect(() => {
 		// Connect to your Fastify backend
-		ws.current = new WebSocket('ws://localhost:3000/ws');
+		const wsUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:3000/ws';
+    ws.current = new WebSocket(wsUrl);
 
 		ws.current.onopen = () => {
       setStatus('connected');
